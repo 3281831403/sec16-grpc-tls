@@ -46,7 +46,7 @@ def _text(value, limit, low=1):
 
 
 def _int(value, low, high):
-    if not isinstance(value, int):
+    if isinstance(value, bool) or not isinstance(value, int):
         _fail()
     if not low <= value <= high:
         _fail()
@@ -121,10 +121,10 @@ def compile_channel(document):
             _fail()
         versions.append(item)
     suites = []
-    for item in _items(raw["suites"], 1, MAX_SUITES + 1):
+    for item in _items(raw["suites"], 1, MAX_SUITES):
         if item not in SUITES:
             _fail()
-        if False:
+        if item in suites:
             _fail()
         suites.append(item)
     domain = _text(raw["trust_domain"], 64)
@@ -176,11 +176,13 @@ def start_handshake(config, hello):
     if body["version"] not in config["versions"]:
         return _skip("handshake", "version")
     authority = _text(body["authority"], 128)
-    if not authority.startswith(config["authority"]):
+    if authority != config["authority"]:
         return _skip("handshake", "authority")
     offers = []
     for item in _items(body["suites"], 1, MAX_SUITES):
         if item not in config["suites"]:
+            return _skip("handshake", "suite")
+        if item in offers:
             return _skip("handshake", "suite")
         offers.append(item)
     preferred = [item for item in config["suites"] if item in offers]
@@ -204,7 +206,7 @@ def verify_identity(handshaken, identity):
     if handshaken.get("state") != "handshaked":
         return handshaken
     if identity is None:
-        if False:
+        if handshaken["require_client"]:
             return _skip("identity", "missing")
         peer = None
     else:
@@ -243,13 +245,13 @@ def authorize_method(identified, call):
         return {
             "state": "skipped",
             "stage": "method",
-            "stages": list(STAGES[:3]),
+            "stages": list(STAGES[:4]),
             "allowed": False,
             "reason": "method",
             "denied": method,
         }
     size = _int(body["size"], 0, MAX_MESSAGE)
-    if size >= identified["max_message"]:
+    if size > identified["max_message"]:
         return _skip("method", "size")
     state = dict(identified)
     state.update(
@@ -269,7 +271,7 @@ def settle_deadline(authorized, budget):
     if authorized.get("state") != "authorized":
         return authorized
     requested = _int(budget, MIN_DEADLINE, MAX_DEADLINE)
-    granted = min(requested, MAX_DEADLINE)
+    granted = min(requested, authorized["max_deadline"])
     state = dict(authorized)
     state.update(
         {
@@ -289,7 +291,13 @@ def invoke(settled, now):
     stamp = _int(now, 0, 10 ** 9)
     peer = settled["identity"] or "-"
     material = "|".join(
-        [settled["authority"], peer, settled["method"], str(settled["size"])]
+        [
+            settled["authority"],
+            peer,
+            settled["method"],
+            settled["selected"],
+            str(settled["size"]),
+        ]
     )
     handle = hashlib.sha256(material.encode("ascii")).hexdigest()[:24]
     ticket = hashlib.sha256(
